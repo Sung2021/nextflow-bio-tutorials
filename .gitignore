@@ -1,0 +1,31 @@
+# Nextflow
+.nextflow/
+.nextflow.log*
+work/
+results/
+output/
+trace*.txt
+timeline*.html
+report*.html
+dag*.dot
+dag*.png
+dag*.svg
+
+# Data (keep testdata/, ignore large files)
+*.fastq.gz
+*.bam
+*.bai
+*.vcf.gz
+*.mzML
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# Containers
+*.sif
