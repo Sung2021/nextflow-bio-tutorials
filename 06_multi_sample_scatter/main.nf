@@ -7,24 +7,56 @@
  *   - splitFastq / splitText for chunked processing
  *   - Scatter: parallel processing of data chunks
  *   - Gather: collect + merge results
- *   - Channel operators: flatten, groupTuple, combine
+ *   - Channel operators: transpose, groupTuple, combine
+ *   - params validation and --help pattern
  */
 
 nextflow.enable.dsl = 2
 
 // ── Parameters ──────────────────────────────────────────────────────────────
-params.samples  = "testdata/scatter/samples.csv"  // CSV: sample_id,fastq_r1,fastq_r2
-params.genome   = "testdata/scatter/genome.fa"
+params.samples    = "testdata/scatter/samples.csv"  // CSV: sample_id,fastq_r1,fastq_r2
+params.genome     = "testdata/scatter/genome.fa"
 params.chunk_size = 50000   // reads per chunk
-params.outdir   = "results/06_scatter_gather"
+params.outdir     = "results/06_scatter_gather"
+
+// ── Help message ────────────────────────────────────────────────────────────
+def helpMessage() {
+    log.info """
+    =====================================================
+     06_multi_sample_scatter — Scatter-Gather Pattern
+    =====================================================
+
+    Usage:
+      nextflow run 06_multi_sample_scatter/main.nf [options]
+
+    Options:
+      --samples      PATH   Sample sheet CSV (columns: sample_id, fastq_r1, fastq_r2)
+      --genome       PATH   Reference genome FASTA (default: ${params.genome})
+      --chunk_size   INT    Reads per chunk for splitting (default: ${params.chunk_size})
+      --outdir       PATH   Output directory (default: ${params.outdir})
+      --help                Show this help message
+
+    Example:
+      nextflow run 06_multi_sample_scatter/main.nf \\
+          --samples samplesheet.csv --genome ref/genome.fa --chunk_size 100000
+    """.stripIndent()
+}
+
+if (params.help) {
+    helpMessage()
+    exit 0
+}
+
+// ── Validate parameters ─────────────────────────────────────────────────────
+if (params.chunk_size <= 0) {
+    error "ERROR: --chunk_size must be a positive integer. Got: ${params.chunk_size}"
+}
 
 // ── Processes ───────────────────────────────────────────────────────────────
 
 process SPLIT_READS {
-    /*
-     * Scatter: split a FASTQ into smaller chunks for parallel processing.
-     */
     tag "$sample_id"
+    label 'process_low'
 
     input:
     tuple val(sample_id), path(fastq)
@@ -43,10 +75,8 @@ process SPLIT_READS {
 }
 
 process ALIGN_CHUNK {
-    /*
-     * Process each chunk independently (embarrassingly parallel).
-     */
     tag "${sample_id}:${chunk.baseName}"
+    label 'process_medium'
 
     input:
     tuple val(sample_id), path(chunk)
@@ -63,10 +93,8 @@ process ALIGN_CHUNK {
 }
 
 process MERGE_BAMS {
-    /*
-     * Gather: merge all chunk BAMs back into one per-sample BAM.
-     */
     tag "$sample_id"
+    label 'process_medium'
     publishDir "${params.outdir}/bam", mode: 'copy'
 
     input:
@@ -83,10 +111,8 @@ process MERGE_BAMS {
 }
 
 process COVERAGE_REPORT {
-    /*
-     * Generate per-sample coverage summary.
-     */
     tag "$sample_id"
+    label 'process_low'
     publishDir "${params.outdir}/coverage", mode: 'copy'
 
     input:
@@ -102,9 +128,7 @@ process COVERAGE_REPORT {
 }
 
 process AGGREGATE_REPORT {
-    /*
-     * Final gather: combine all per-sample coverage into one table.
-     */
+    label 'process_low'
     publishDir "${params.outdir}", mode: 'copy'
 
     input:
@@ -128,7 +152,12 @@ workflow {
     // Parse sample sheet
     samples_ch = Channel.fromPath(params.samples, checkIfExists: true)
         .splitCsv(header: true)
-        .map { row -> tuple(row.sample_id, file(row.fastq_r1)) }
+        .map { row ->
+            if (!row.sample_id || !row.fastq_r1) {
+                error "Sample sheet must have 'sample_id' and 'fastq_r1' columns"
+            }
+            tuple(row.sample_id, file(row.fastq_r1, checkIfExists: true))
+        }
 
     genome_ch = Channel.fromPath(params.genome, checkIfExists: true)
 

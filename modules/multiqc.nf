@@ -7,7 +7,7 @@
 
 process MULTIQC {
     label 'process_low'
-    container 'ewels/multiqc:latest'
+    container 'ewels/multiqc:v1.25.1'
 
     input:
     path report_files

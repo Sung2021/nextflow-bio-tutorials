@@ -19,6 +19,7 @@ process BWA_MEM {
 
     script:
     def genome = index_files.find { it.name.endsWith('.fa') || it.name.endsWith('.fasta') }
+    if (genome == null) error "Cannot find .fa or .fasta in index files: ${index_files}"
     """
     bwa mem -t ${task.cpus} \\
         -R "@RG\\tID:${sample_id}\\tSM:${sample_id}\\tPL:ILLUMINA" \\

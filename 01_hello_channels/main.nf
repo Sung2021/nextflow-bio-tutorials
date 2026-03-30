@@ -8,6 +8,7 @@
  *   - Channel.of(), Channel.fromList()
  *   - operators: map, collect, view
  *   - workflow block
+ *   - params validation and --help pattern
  */
 
 nextflow.enable.dsl = 2
@@ -16,13 +17,42 @@ nextflow.enable.dsl = 2
 params.greeting = "Hello"
 params.names    = "Alice,Bob,Charlie"
 
+// ── Help message ────────────────────────────────────────────────────────────
+def helpMessage() {
+    log.info """
+    =====================================================
+     01_hello_channels — Nextflow DSL2 Basics
+    =====================================================
+
+    Usage:
+      nextflow run 01_hello_channels/main.nf [options]
+
+    Options:
+      --greeting   STR   Greeting prefix (default: ${params.greeting})
+      --names      STR   Comma-separated names (default: ${params.names})
+      --outdir     PATH  Output directory (default: ${params.outdir})
+      --help             Show this help message
+
+    Example:
+      nextflow run 01_hello_channels/main.nf --names "Alice,Bob,Charlie"
+    """.stripIndent()
+}
+
+if (params.help) {
+    helpMessage()
+    exit 0
+}
+
+// ── Validate parameters ─────────────────────────────────────────────────────
+if (!params.names || params.names.trim().isEmpty()) {
+    error "ERROR: --names must not be empty. Provide comma-separated names."
+}
+
 // ── Processes ───────────────────────────────────────────────────────────────
 
 process SAY_HELLO {
-    /*
-     * Takes a name string and produces a greeting file.
-     */
     tag "$name"
+    label 'process_low'
 
     input:
     val name
@@ -37,9 +67,7 @@ process SAY_HELLO {
 }
 
 process COLLECT_GREETINGS {
-    /*
-     * Merges all individual greeting files into one summary.
-     */
+    label 'process_low'
     publishDir "${params.outdir}", mode: 'copy'
 
     input:
@@ -51,7 +79,7 @@ process COLLECT_GREETINGS {
     script:
     """
     cat ${greeting_files} > all_greetings.txt
-    echo "---"                 >> all_greetings.txt
+    echo "---"                                          >> all_greetings.txt
     echo "Total: \$(wc -l < all_greetings.txt) greetings" >> all_greetings.txt
     """
 }
@@ -69,5 +97,5 @@ workflow {
     COLLECT_GREETINGS(greetings_ch.collect())
 
     // View results
-    COLLECT_GREETINGS.out.view { "Result: $it" }
+    COLLECT_GREETINGS.out.view { file -> "Result: ${file}" }
 }

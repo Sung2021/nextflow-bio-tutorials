@@ -7,7 +7,8 @@
  *   - Multi-stage genomics pipeline (align → sort → markdup → call → filter)
  *   - GATK best-practices pattern
  *   - Process chaining with tuple channels
- *   - Resource directives (memory, cpus)
+ *   - Resource labels for process scaling
+ *   - params validation and --help pattern
  */
 
 nextflow.enable.dsl = 2
@@ -18,10 +19,39 @@ params.genome    = "testdata/variant/genome.fa"
 params.known_vcf = null   // optional: known variants for BQSR
 params.outdir    = "results/04_variant_calling"
 
+// ── Help message ────────────────────────────────────────────────────────────
+def helpMessage() {
+    log.info """
+    =====================================================
+     04_variant_calling — BWA + GATK Variant Pipeline
+    =====================================================
+
+    Usage:
+      nextflow run 04_variant_calling/main.nf [options]
+
+    Options:
+      --reads      GLOB   Paired-end FASTQ glob (default: ${params.reads})
+      --genome     PATH   Reference genome FASTA (default: ${params.genome})
+      --known_vcf  PATH   Known variants VCF for BQSR (optional)
+      --outdir     PATH   Output directory (default: ${params.outdir})
+      --help              Show this help message
+
+    Example:
+      nextflow run 04_variant_calling/main.nf \\
+          --reads 'data/*_{1,2}.fq.gz' --genome ref/hg38.fa
+    """.stripIndent()
+}
+
+if (params.help) {
+    helpMessage()
+    exit 0
+}
+
 // ── Processes ───────────────────────────────────────────────────────────────
 
 process BWA_INDEX {
     tag "genome"
+    label 'process_medium'
     storeDir "${params.outdir}/bwa_index"
 
     input:
@@ -40,6 +70,7 @@ process BWA_INDEX {
 
 process BWA_MEM {
     tag "$sample_id"
+    label 'process_high'
 
     input:
     tuple val(sample_id), path(reads)
@@ -50,6 +81,7 @@ process BWA_MEM {
 
     script:
     def genome = index_files.find { it.name.endsWith('.fa') || it.name.endsWith('.fasta') }
+    if (genome == null) error "Cannot find .fa or .fasta in index files: ${index_files}"
     """
     bwa mem -t ${task.cpus} \\
         -R "@RG\\tID:${sample_id}\\tSM:${sample_id}\\tPL:ILLUMINA" \\
@@ -62,6 +94,7 @@ process BWA_MEM {
 
 process MARK_DUPLICATES {
     tag "$sample_id"
+    label 'process_medium'
 
     input:
     tuple val(sample_id), path(bam), path(bai)
@@ -82,6 +115,7 @@ process MARK_DUPLICATES {
 
 process HAPLOTYPE_CALLER {
     tag "$sample_id"
+    label 'process_high'
     publishDir "${params.outdir}/vcf", mode: 'copy'
 
     input:
@@ -93,6 +127,7 @@ process HAPLOTYPE_CALLER {
 
     script:
     def genome = index_files.find { it.name.endsWith('.fa') || it.name.endsWith('.fasta') }
+    if (genome == null) error "Cannot find .fa or .fasta in index files: ${index_files}"
     """
     gatk HaplotypeCaller \\
         -R ${genome} \\
@@ -103,6 +138,7 @@ process HAPLOTYPE_CALLER {
 }
 
 process GENOTYPE_GVCFS {
+    label 'process_high'
     publishDir "${params.outdir}", mode: 'copy'
 
     input:
@@ -115,6 +151,7 @@ process GENOTYPE_GVCFS {
 
     script:
     def genome = index_files.find { it.name.endsWith('.fa') || it.name.endsWith('.fasta') }
+    if (genome == null) error "Cannot find .fa or .fasta in index files: ${index_files}"
     def gvcf_args = gvcf_files.findAll { it.name.endsWith('.g.vcf.gz') }
                                .collect { "-V ${it}" }.join(' ')
     """
@@ -124,6 +161,7 @@ process GENOTYPE_GVCFS {
 }
 
 process FILTER_VARIANTS {
+    label 'process_medium'
     publishDir "${params.outdir}", mode: 'copy'
 
     input:
@@ -136,6 +174,7 @@ process FILTER_VARIANTS {
 
     script:
     def genome = index_files.find { it.name.endsWith('.fa') || it.name.endsWith('.fasta') }
+    if (genome == null) error "Cannot find .fa or .fasta in index files: ${index_files}"
     """
     gatk VariantFiltration \\
         -R ${genome} \\
@@ -161,7 +200,9 @@ workflow {
     MARK_DUPLICATES(BWA_MEM.out)
     HAPLOTYPE_CALLER(MARK_DUPLICATES.out.bam, idx_ch.collect())
 
-    // Joint genotyping → Filter
+    // Joint genotyping: flatten tuples to collect all .g.vcf.gz and .tbi files
+    // flatMap emits vcf and tbi separately → collect stages all files together
+    // GENOTYPE_GVCFS filters only .g.vcf.gz for -V args; .tbi are auto-detected by GATK
     all_gvcfs = HAPLOTYPE_CALLER.out
                     .flatMap { id, vcf, tbi -> [vcf, tbi] }
                     .collect()

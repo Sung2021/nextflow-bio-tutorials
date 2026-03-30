@@ -8,6 +8,7 @@
  *   - Channel.fromPath() for non-paired inputs
  *   - Branching logic (group vs dose-response)
  *   - Linking Nextflow with existing R analysis code
+ *   - params validation and --help pattern
  */
 
 nextflow.enable.dsl = 2
@@ -19,10 +20,50 @@ params.peptide_csv = "testdata/proteomics/peptides.csv"
 params.sample_meta = "testdata/proteomics/sample_metadata.csv"
 params.outdir      = "results/05_proteomics"
 
+// ── Help message ────────────────────────────────────────────────────────────
+def helpMessage() {
+    log.info """
+    =====================================================
+     05_proteomics_mzml — mzML Processing Pipeline
+    =====================================================
+
+    Usage:
+      nextflow run 05_proteomics_mzml/main.nf [options]
+
+    Options:
+      --mzml_dir      PATH   Directory containing .mzML files (default: ${params.mzml_dir})
+      --mode          STR    Analysis mode: 'group' or 'dose_response' (default: ${params.mode})
+      --peptide_csv   PATH   Peptide quantification CSV (default: ${params.peptide_csv})
+      --sample_meta   PATH   Sample metadata CSV (default: ${params.sample_meta})
+      --outdir        PATH   Output directory (default: ${params.outdir})
+      --help                 Show this help message
+
+    Modes:
+      group          Run limpa differential expression analysis (treated vs control)
+      dose_response  Run DROmics benchmark dose analysis
+
+    Example:
+      nextflow run 05_proteomics_mzml/main.nf --mode group \\
+          --mzml_dir data/mzml --peptide_csv data/peptides.csv
+    """.stripIndent()
+}
+
+if (params.help) {
+    helpMessage()
+    exit 0
+}
+
+// ── Validate parameters ─────────────────────────────────────────────────────
+def valid_modes = ['group', 'dose_response']
+if (!valid_modes.contains(params.mode)) {
+    error "ERROR: --mode must be one of ${valid_modes}. Got: '${params.mode}'"
+}
+
 // ── Processes ───────────────────────────────────────────────────────────────
 
 process LOAD_SPECTRA {
     tag "load_mzml"
+    label 'process_medium'
 
     input:
     path mzml_dir
@@ -35,7 +76,7 @@ process LOAD_SPECTRA {
     #!/usr/bin/env Rscript
     library(Spectra)
     files <- list.files("${mzml_dir}", pattern = "\\\\.mzML\$", full.names = TRUE)
-    if (length(files) == 0) stop("No mzML files found")
+    if (length(files) == 0) stop("No mzML files found in ${mzml_dir}")
     sp <- Spectra(files)
     cat("Loaded", length(sp), "spectra\\n")
     saveRDS(sp, "raw_spectra.rds")
@@ -44,6 +85,7 @@ process LOAD_SPECTRA {
 
 process PREPROCESS {
     tag "preprocess"
+    label 'process_medium'
 
     input:
     path raw_rds
@@ -67,6 +109,7 @@ process PREPROCESS {
 
 process QC_PLOTS {
     tag "qc"
+    label 'process_low'
     publishDir "${params.outdir}/qc", mode: 'copy'
 
     input:
@@ -98,6 +141,7 @@ process QC_PLOTS {
 
 process FEATURE_EXTRACTION {
     tag "features"
+    label 'process_medium'
     publishDir "${params.outdir}", mode: 'copy'
 
     input:
@@ -127,6 +171,7 @@ process FEATURE_EXTRACTION {
 
 process LIMPA_DEA {
     tag "dea"
+    label 'process_medium'
     publishDir "${params.outdir}", mode: 'copy'
 
     input:
@@ -174,6 +219,7 @@ process LIMPA_DEA {
 
 process DROMICS_BMD {
     tag "bmd"
+    label 'process_medium'
     publishDir "${params.outdir}", mode: 'copy'
 
     input:
@@ -226,7 +272,7 @@ workflow {
     peptide_ch = Channel.fromPath(params.peptide_csv, checkIfExists: true)
     meta_ch    = Channel.fromPath(params.sample_meta, checkIfExists: true)
 
-    // Common steps
+    // Common steps: load → preprocess → QC + features
     LOAD_SPECTRA(mzml_ch)
     PREPROCESS(LOAD_SPECTRA.out)
     QC_PLOTS(PREPROCESS.out)

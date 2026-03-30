@@ -8,6 +8,7 @@
  *   - Profile-based container switching (Docker vs Singularity)
  *   - Building a custom Dockerfile for bioinformatics
  *   - Mounting volumes and managing paths
+ *   - params validation and --help pattern
  */
 
 nextflow.enable.dsl = 2
@@ -16,14 +17,40 @@ nextflow.enable.dsl = 2
 params.reads  = "testdata/*_{1,2}.fastq.gz"
 params.outdir = "results/07_containers"
 
+// ── Help message ────────────────────────────────────────────────────────────
+def helpMessage() {
+    log.info """
+    =====================================================
+     07_containers — Docker & Singularity Integration
+    =====================================================
+
+    Usage:
+      nextflow run 07_containers/main.nf -profile docker [options]
+
+    Options:
+      --reads    GLOB   Paired-end FASTQ glob (default: ${params.reads})
+      --outdir   PATH   Output directory (default: ${params.outdir})
+      --help            Show this help message
+
+    Profiles:
+      -profile docker        Run with Docker containers
+      -profile singularity   Run with Singularity containers
+
+    Example:
+      nextflow run 07_containers/main.nf -profile docker --reads 'data/*_{1,2}.fq.gz'
+    """.stripIndent()
+}
+
+if (params.help) {
+    helpMessage()
+    exit 0
+}
+
 // ── Processes ───────────────────────────────────────────────────────────────
 
 process FASTQC {
-    /*
-     * Run inside the official BioContainers FastQC image.
-     * The 'container' directive specifies the image to use.
-     */
     tag "$sample_id"
+    label 'process_low'
     container 'biocontainers/fastqc:v0.11.9_cv8'
 
     input:
@@ -40,11 +67,8 @@ process FASTQC {
 }
 
 process TRIM {
-    /*
-     * Trimming with fastp inside a different container.
-     * Each process can use a different image.
-     */
     tag "$sample_id"
+    label 'process_medium'
     container 'biocontainers/fastp:0.23.4--hadf994f_0'
 
     input:
@@ -66,12 +90,9 @@ process TRIM {
 }
 
 process CUSTOM_ANALYSIS {
-    /*
-     * Use a custom Dockerfile located in this tutorial directory.
-     * Build: docker build -t nf-bio-custom 07_containers/docker/
-     */
     tag "analysis"
-    container 'nf-bio-custom:latest'
+    label 'process_low'
+    container 'nf-bio-custom:1.0.0'
     publishDir "${params.outdir}", mode: 'copy'
 
     input:

@@ -7,7 +7,8 @@
  *   - Channel.fromFilePairs()
  *   - publishDir with mode 'copy'
  *   - Multi-tool chaining (FastQC → MultiQC)
- *   - Conditional execution with params
+ *   - Named emit outputs
+ *   - params validation and --help pattern
  */
 
 nextflow.enable.dsl = 2
@@ -16,10 +17,36 @@ nextflow.enable.dsl = 2
 params.reads  = "testdata/*_{1,2}.fastq.gz"
 params.outdir = "results/02_fastqc_multiqc"
 
+// ── Help message ────────────────────────────────────────────────────────────
+def helpMessage() {
+    log.info """
+    =====================================================
+     02_fastqc_multiqc — FASTQ Quality Control Pipeline
+    =====================================================
+
+    Usage:
+      nextflow run 02_fastqc_multiqc/main.nf [options]
+
+    Options:
+      --reads    GLOB   Paired-end FASTQ glob (default: ${params.reads})
+      --outdir   PATH   Output directory (default: ${params.outdir})
+      --help            Show this help message
+
+    Example:
+      nextflow run 02_fastqc_multiqc/main.nf --reads 'data/*_{1,2}.fq.gz'
+    """.stripIndent()
+}
+
+if (params.help) {
+    helpMessage()
+    exit 0
+}
+
 // ── Processes ───────────────────────────────────────────────────────────────
 
 process FASTQC {
     tag "$sample_id"
+    label 'process_low'
     publishDir "${params.outdir}/fastqc", mode: 'copy'
 
     input:
@@ -36,14 +63,15 @@ process FASTQC {
 }
 
 process MULTIQC {
+    label 'process_low'
     publishDir "${params.outdir}", mode: 'copy'
 
     input:
     path fastqc_files
 
     output:
-    path "multiqc_report.html"
-    path "multiqc_data"
+    path "multiqc_report.html", emit: html
+    path "multiqc_data",        emit: data
 
     script:
     """
