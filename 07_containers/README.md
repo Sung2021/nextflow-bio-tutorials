@@ -29,7 +29,7 @@ Process          Image                                   Source
 ─────────────    ─────────────────────────────────────    ──────────
 FASTQC           biocontainers/fastqc:v0.11.9_cv8        BioContainers
 TRIM             biocontainers/fastp:0.23.4--hadf994f_0  BioContainers
-CUSTOM_ANALYSIS  nf-bio-custom:latest                    Custom Dockerfile
+CUSTOM_ANALYSIS  nf-bio-custom:1.0.0                     Custom Dockerfile
 ```
 
 ## Custom Dockerfile
